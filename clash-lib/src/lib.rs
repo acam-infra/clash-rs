@@ -9,7 +9,9 @@ use crate::{
         dns::{self, SystemResolver, ThreadSafeDNSResolver, config::DNSListenAddr},
         inbound::manager::InboundManager,
         logging::{self, LogEvent},
-        net::{get_outbound_interface, set_net_config},
+        net::{
+            OutboundInterface, SocketMark, get_outbound_interface, set_net_config,
+        },
         outbound::manager::OutboundManager,
         profile,
         remote_content_manager::ProxyManager,
@@ -152,13 +154,11 @@ impl Config {
 }
 
 enum ConfigCommand {
-    Reload(Box<Config>, oneshot::Sender<()>),
+    Reload(Box<Config>, oneshot::Sender<Result<()>>),
     UpdateGeo(oneshot::Sender<anyhow::Result<()>>),
 }
 
 pub struct GlobalState {
-    #[cfg(feature = "tun")]
-    tunnel_runner: ArcRunner,
     dns_listener: ArcRunner,
     reload_tx: mpsc::Sender<ConfigCommand>,
     cwd: String,
@@ -350,11 +350,13 @@ async fn start_with_overrides(
 
     let components = create_components(cwd.clone(), config, None).await?;
 
+    #[cfg(feature = "tun")]
+    components.tun_runner.start().await?;
+    components.apply_net_config().await;
+
     let (reload_tx, mut reload_rx) = mpsc::channel(1);
 
     let global_state = Arc::new(Mutex::new(GlobalState {
-        #[cfg(feature = "tun")]
-        tunnel_runner: components.tun_runner.clone(),
         dns_listener: components.dns_listener.clone(),
         reload_tx,
         cwd: cwd.to_string_lossy().to_string(),
@@ -379,14 +381,10 @@ async fn start_with_overrides(
     {
         let mut g = global_state.lock().await;
         let c = shared_components.read().unwrap();
-        #[cfg(feature = "tun")]
-        {
-            g.tunnel_runner = c.tun_runner.clone();
-        }
         g.dns_listener = c.dns_listener.clone();
     }
 
-    shared_components.read().unwrap().start_all();
+    shared_components.read().unwrap().start_listeners();
 
     let cwd_clone = cwd.clone();
 
@@ -409,6 +407,7 @@ async fn start_with_overrides(
                 Ok(c) => c,
                 Err(e) => {
                     error!("failed to reload config: {}", e);
+                    let _ = done.send(Err(e));
                     continue;
                 }
             };
@@ -428,6 +427,7 @@ async fn start_with_overrides(
                 Ok(c) => Arc::new(c),
                 Err(e) => {
                     error!("failed to reload config: {}", e);
+                    let _ = done.send(Err(e));
                     continue;
                 }
             };
@@ -440,16 +440,24 @@ async fn start_with_overrides(
                 continue;
             }
 
-            old_components.stop_all().await;
-            new_components.start_all();
+            #[cfg(feature = "tun")]
+            {
+                old_components.tun_runner.stop().await;
+                if let Err(e) = new_components.tun_runner.start().await {
+                    if let Err(restore) = old_components.tun_runner.start().await {
+                        error!("failed to restore previous TUN: {restore}");
+                    }
+                    let _ = done.send(Err(e));
+                    continue;
+                }
+            }
+            old_components.stop_listeners().await;
+            new_components.apply_net_config().await;
+            new_components.start_listeners();
             tokio::task::yield_now().await;
             *shared_components.write().unwrap() = new_components.clone();
             {
                 let mut g = global_state.lock().await;
-                #[cfg(feature = "tun")]
-                {
-                    g.tunnel_runner = new_components.tun_runner.clone();
-                }
                 g.dns_listener = new_components.dns_listener.clone();
             }
 
@@ -470,7 +478,7 @@ async fn start_with_overrides(
                 current_controller_cfg = new_controller_cfg;
             }
 
-            let _ = done.send(());
+            let _ = done.send(Ok(()));
         }
         Ok::<(), Error>(())
     });
@@ -493,7 +501,9 @@ pub struct RuntimeComponents {
     pub statistics_manager: Arc<StatisticsManager>,
 
     #[cfg(feature = "tun")]
-    pub tun_runner: ArcRunner,
+    tun_runner: tun::TunRunner,
+    default_interface: Option<OutboundInterface>,
+    tun_mark: Option<SocketMark>,
     pub dns_listener: ArcRunner,
     pub inbound_manager: Arc<InboundManager>,
     pub dns_listen: DNSListenAddr,
@@ -509,19 +519,16 @@ impl RuntimeComponents {
         Ok(())
     }
 
-    pub fn start_all(&self) {
-        #[cfg(feature = "tun")]
-        self.tun_runner.run_async();
+    async fn apply_net_config(&self) {
+        set_net_config(self.default_interface.clone(), self.tun_mark).await;
+    }
+
+    fn start_listeners(&self) {
         self.dns_listener.run_async();
         self.inbound_manager.run_async();
     }
 
-    pub async fn stop_all(&self) {
-        #[cfg(feature = "tun")]
-        {
-            self.tun_runner.shutdown();
-            let _ = self.tun_runner.join().await;
-        }
+    async fn stop_listeners(&self) {
         self.dns_listener.shutdown();
         let _ = self.dns_listener.join().await;
         self.inbound_manager.shutdown();
@@ -769,13 +776,12 @@ async fn create_components(
     #[cfg(feature = "tun")]
     debug!("initializing tun runner");
     #[cfg(feature = "tun")]
-    let tun_runner: ArcRunner = Arc::new(tun::TunRunner::new(
+    let tun_runner = tun::TunRunner::new(
         config.tun,
         default_interface.clone(),
         dispatcher.clone(),
         dns_resolver.clone(),
-        Some(cancellation_token.child_token()),
-    )?);
+    )?;
 
     debug!("initializing dns listener");
     let dns_listener: ArcRunner = Arc::new(dns::DnsRunner::new(
@@ -786,10 +792,10 @@ async fn create_components(
         Some(cancellation_token.child_token()),
     ));
 
-    // Publish the process defaults only once the replacement is usable.
-    set_net_config(default_interface, tun_mark).await;
     info!("all components initialized");
     Ok(RuntimeComponents {
+        default_interface,
+        tun_mark,
         geo_databases,
         geo_client: geo_client(Some(dispatcher.clone())),
         cache_store,

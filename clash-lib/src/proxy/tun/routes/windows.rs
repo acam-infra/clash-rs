@@ -58,37 +58,26 @@ pub fn add_route(via: &OutboundInterface, dest: &IpNet) -> io::Result<()> {
             IpNet::V4(ipv4) => {
                 let mut s = SOCKADDR_INET::default();
                 s.Ipv4.sin_family = AF_INET;
-                s.Ipv4.sin_addr = ipv4.addr().into();
+                s.Ipv4.sin_addr = ipv4.network().into();
                 s
             }
             IpNet::V6(ipv6) => {
                 let mut s = SOCKADDR_INET::default();
                 s.Ipv6.sin6_family = AF_INET6;
-                s.Ipv6.sin6_addr = ipv6.addr().into();
+                s.Ipv6.sin6_addr = ipv6.network().into();
                 s
             }
         },
         PrefixLength: dest.prefix_len(),
     };
-    // May be too harsh to set zero
-    let metric = 0;
-    let next_hop: SocketAddr = if dest.addr().is_ipv4() {
-        (
-            via.addr_v4
-                .ok_or(std::io::Error::other("tun interface has no ipv4 address"))?,
-            0,
-        )
-            .into()
-    } else {
-        (
-            via.addr_v6
-                .ok_or(std::io::Error::other("tun interface has no ipv6 address"))?,
-            0,
-        )
-            .into()
+    // Wintun is point-to-point. An unspecified next hop denotes an on-link
+    // route.
+    let next_hop: SocketAddr = match dest {
+        IpNet::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+        IpNet::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
     };
     row.NextHop = next_hop.into();
-    row.Metric = metric;
+    row.Metric = 0;
 
     unsafe { CreateIpForwardEntry2(&row) }
         .to_hresult()

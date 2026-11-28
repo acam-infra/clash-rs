@@ -224,6 +224,8 @@ tun:
   gateway-v6: "fd00:fac::1/64"     # TUN IPv6 address (enables IPv6 in TUN)
 
   route-all: true                   # Install a default route through the TUN
+  # Verge uses auto-route: true for the same default. With auto-route enabled,
+  # route-address selects destination prefixes and route-exclude-address bypasses them.
 
   # Additional static routes through the TUN (used when route-all is false)
   routes:
@@ -237,7 +239,7 @@ tun:
 
   # Intercept DNS queries and redirect them to the Clash DNS server.
   # true = hijack all DNS, false = no hijack
-  # List form = hijack only specific addresses:
+  # A nonempty list enables UDP port 53 hijacking. An empty list disables it.
   dns-hijack: true
   # dns-hijack:
   #   - 1.1.1.1:53

@@ -147,7 +147,7 @@ mod desktop {
 
         if interface_exists(name).unwrap_or_default() {
             info!("tun device {} already exists, using it.", name);
-            let device = builder(cfg, dev, false).build_async()?;
+            let device = builder(cfg, dev, false)?.build_async()?;
             info!("skipping route setup for existing tun {}", name);
             return Ok(device);
         }
@@ -180,7 +180,7 @@ mod desktop {
         cfg: &TunConfig,
         dev: &NamedDevice,
     ) -> std::io::Result<tun_rs::AsyncDevice> {
-        builder(cfg, dev, true)
+        builder(cfg, dev, true)?
             .offload(true)
             .build_async()
             .or_else(|e| {
@@ -188,7 +188,7 @@ mod desktop {
                     "creating tun with offload failed ({e}); retrying without \
                      offload"
                 );
-                builder(cfg, dev, true).build_async()
+                builder(cfg, dev, true)?.build_async()
             })
     }
 
@@ -197,7 +197,7 @@ mod desktop {
         cfg: &TunConfig,
         dev: &NamedDevice,
     ) -> std::io::Result<tun_rs::AsyncDevice> {
-        builder(cfg, dev, true).build_async()
+        builder(cfg, dev, true)?.build_async()
     }
 
     /// Builder for `dev`. Addresses are only assigned to an interface we
@@ -207,7 +207,7 @@ mod desktop {
         cfg: &TunConfig,
         dev: &NamedDevice,
         assign_addresses: bool,
-    ) -> DeviceBuilder {
+    ) -> std::io::Result<DeviceBuilder> {
         let default_mtu = if cfg!(windows) { 65535 } else { 1500 };
         let mut builder = DeviceBuilder::new()
             .name(&dev.name)
@@ -231,10 +231,13 @@ mod desktop {
                 uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_DNS, dev.name.as_bytes())
                     .as_u128()
             });
-            builder = builder.device_guid(guid);
+            let dll = std::env::current_exe()?.with_file_name("wintun.dll");
+            builder = builder
+                .device_guid(guid)
+                .wintun_file(dll.to_string_lossy().into_owned());
         }
 
-        builder
+        Ok(builder)
     }
 
     fn interface_exists(name: &str) -> Result<bool, String> {

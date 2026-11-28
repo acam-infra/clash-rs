@@ -76,6 +76,12 @@ pub struct TunConfig {
     pub routes: Option<Vec<String>>,
     #[serde(default)]
     pub route_all: bool,
+    /// Mihomo-style automatic routing, as emitted by Clash Verge.
+    pub auto_route: Option<bool>,
+    #[serde(default)]
+    pub route_address: Vec<ipnet::IpNet>,
+    #[serde(default)]
+    pub route_exclude_address: Vec<ipnet::IpNet>,
     pub mtu: Option<u16>,
     /// fwmark on Linux only
     pub so_mark: Option<SocketMark>,
@@ -83,7 +89,7 @@ pub struct TunConfig {
     #[serde(default = "default_route_table")]
     pub route_table: u32,
     /// Will hijack UDP:53 DNS queries to the Clash DNS server if set to true
-    /// setting to a list has the same effect as setting to true
+    /// a nonempty list enables hijacking, and an empty list disables it
     #[serde(default)]
     pub dns_hijack: DnsHijack,
 }

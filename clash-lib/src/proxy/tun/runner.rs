@@ -20,7 +20,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use futures::{FutureExt, Sink, SinkExt, Stream, StreamExt, future::BoxFuture};
+use futures::{Sink, SinkExt, Stream, StreamExt};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
@@ -34,15 +34,19 @@ use crate::{
         datagram::handle_inbound_datagram, device::open_device, routes,
         stream::handle_inbound_stream,
     },
-    runner::Runner,
 };
+
+struct RunningTun {
+    cancel: CancellationToken,
+    task: tokio::task::JoinHandle<Result<(), Error>>,
+}
 
 pub struct TunRunner {
     cfg: TunConfig,
     default_interface: Option<OutboundInterface>,
     dispatcher: Arc<Dispatcher>,
     resolver: ThreadSafeDNSResolver,
-    cancellation_token: CancellationToken,
+    running: tokio::sync::Mutex<Option<RunningTun>>,
 }
 
 impl TunRunner {
@@ -51,55 +55,57 @@ impl TunRunner {
         default_interface: Option<OutboundInterface>,
         dispatcher: Arc<Dispatcher>,
         resolver: ThreadSafeDNSResolver,
-        cancellation_token: Option<CancellationToken>,
     ) -> Result<TunRunner, Error> {
         Ok(Self {
             cfg,
             default_interface,
             dispatcher,
             resolver,
-            cancellation_token: cancellation_token.unwrap_or_default(),
+            running: Default::default(),
         })
     }
-}
 
-impl Runner for TunRunner {
-    fn run_async(&self) {
+    pub(crate) async fn start(&self) -> Result<(), Error> {
         if !self.cfg.enable {
-            info!("tun is disabled, skipping");
-            return;
+            return Ok(());
         }
-
-        tokio::spawn(run(
+        let mut running = self.running.lock().await;
+        if running.is_some() {
+            return Ok(());
+        }
+        let device = open_device(&self.cfg).await.inspect_err(log_init_error)?;
+        let cancel = CancellationToken::new();
+        let task = tokio::spawn(run(
+            device,
             self.cfg.clone(),
             self.default_interface.clone(),
             self.dispatcher.clone(),
             self.resolver.clone(),
-            self.cancellation_token.clone(),
+            cancel.clone(),
         ));
+        *running = Some(RunningTun { cancel, task });
+        Ok(())
     }
 
-    fn shutdown(&self) {
-        info!("shutting down tun runner");
-        if let Err(e) = routes::maybe_routes_clean_up(&self.cfg) {
-            error!("failed to clean up routes: {}", e);
+    pub(crate) async fn stop(&self) {
+        if let Some(RunningTun { cancel, task }) = self.running.lock().await.take() {
+            cancel.cancel();
+            let _ = task.await;
+            if let Err(e) = routes::maybe_routes_clean_up(&self.cfg) {
+                error!("failed to clean up routes: {e}");
+            }
         }
-        self.cancellation_token.cancel();
-    }
-
-    fn join(&self) -> BoxFuture<'_, Result<(), Error>> {
-        async move { Ok(()) }.boxed()
     }
 }
 
 async fn run(
+    device: tun_rs::AsyncDevice,
     cfg: TunConfig,
     default_interface: Option<OutboundInterface>,
     dispatcher: Arc<Dispatcher>,
     resolver: ThreadSafeDNSResolver,
     cancellation_token: CancellationToken,
 ) -> Result<(), Error> {
-    let device = open_device(&cfg).await.inspect_err(log_init_error)?;
     let (stack, tcp_listener, udp_socket) = watfaq_netstack::NetStack::new();
 
     let framed = tun_rs::async_framed::DeviceFramed::new(

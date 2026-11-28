@@ -309,13 +309,25 @@ impl TryFrom<&crate::config::def::Config> for Config {
 
     fn try_from(c: &crate::config::def::Config) -> Result<Self, Self::Error> {
         let dc = &c.dns;
-        if dc.enable && dc.nameserver.is_empty() {
+        // Verge enables fake-IP DNS together with TUN even for an empty
+        // profile.
+        let tun_dns = dc.enable
+            && dc.nameserver.is_empty()
+            && c.tun
+                .as_ref()
+                .is_some_and(|tun| tun.enable && tun.auto_route.is_some());
+        let upstream = if tun_dns {
+            &dc.default_nameserver
+        } else {
+            &dc.nameserver
+        };
+        if dc.enable && upstream.is_empty() {
             return Err(Error::InvalidConfig(String::from(
                 "dns enabled, no nameserver specified",
             )));
         }
 
-        let nameservers = Config::parse_nameserver(&dc.nameserver)?;
+        let nameservers = Config::parse_nameserver(upstream)?;
         let fallback = Config::parse_nameserver(&dc.fallback)?;
         let nameserver_policy =
             Config::parse_nameserver_policy(&dc.nameserver_policy)?;
@@ -525,6 +537,23 @@ impl From<crate::config::def::FallbackFilter> for FallbackFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verge_tun_dns_respects_profile_nameservers() {
+        let mut profile: crate::config::def::Config = serde_yaml::from_str(
+            "tun: {enable: true, auto-route: true}\ndns: {enable: true, \
+             default-nameserver: [192.0.2.1]}",
+        )
+        .unwrap();
+        let dns = Config::try_from(&profile).unwrap();
+        assert_eq!(dns.nameserver[0].host.to_string(), "192.0.2.1");
+        profile.dns.nameserver.push("192.0.2.2".into());
+        let dns = Config::try_from(&profile).unwrap();
+        assert_eq!(dns.nameserver[0].host.to_string(), "192.0.2.2");
+        profile.tun = None;
+        profile.dns.nameserver.clear();
+        assert!(Config::try_from(&profile).is_err());
+    }
 
     #[test]
     fn dns_servers_inherit_only_missing_interfaces() {
