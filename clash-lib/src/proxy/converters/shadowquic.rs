@@ -1,7 +1,9 @@
 use shadowquic::config::{
-    default_alpn, default_blackhole_detection, default_congestion_control,
-    default_gso, default_initial_mtu, default_keep_alive_interval, default_min_mtu,
-    default_mtu_discovery, default_over_stream, default_zero_rtt,
+    PortHoppingCfg, default_alpn, default_blackhole_detection,
+    default_congestion_control, default_gso, default_initial_mtu,
+    default_keep_alive_interval, default_min_mtu, default_mtu_discovery,
+    default_over_stream, default_port_hopping_enable,
+    default_port_hopping_interval, default_port_hopping_jitter, default_zero_rtt,
 };
 
 use crate::{
@@ -22,6 +24,29 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
     type Error = crate::Error;
 
     fn try_from(s: &OutboundShadowQuic) -> Result<Self, Self::Error> {
+        let port_hopping = match &s.port_hopping {
+            Some(ph) => {
+                let interval_ms = ph
+                    .interval
+                    .unwrap_or_else(|| *default_port_hopping_interval());
+                if interval_ms < 1000 {
+                    return Err(crate::Error::InvalidConfig(format!(
+                        "shadowquic port-hopping.interval must be at least 1000ms, \
+                         got {interval_ms}ms"
+                    )));
+                }
+                PortHoppingCfg {
+                    enable: ph.enable.unwrap_or_else(default_port_hopping_enable),
+                    interval: interval_ms.into(),
+                    interval_jitter: ph
+                        .interval_jitter
+                        .map(Into::into)
+                        .unwrap_or_else(default_port_hopping_jitter),
+                }
+            }
+            None => Default::default(),
+        };
+
         Ok(Handler::new(
             s.common_opts.name.clone(),
             HandlerOptions {
@@ -44,7 +69,8 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
                 min_mtu: s.min_mtu.unwrap_or(default_min_mtu()),
                 keep_alive_interval: s
                     .keep_alive_interval
-                    .unwrap_or(default_keep_alive_interval()),
+                    .map(|v| (v as u64).into())
+                    .unwrap_or_else(default_keep_alive_interval),
                 blackhole_detection: default_blackhole_detection(),
 
                 protect_path: None,
@@ -52,8 +78,62 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
                 gso: s.gso.unwrap_or(default_gso()),
                 mtu_discovery: s.mtu_discovery.unwrap_or(default_mtu_discovery()),
                 cipher_suite_preference: None,
+                port_hopping,
                 ..Default::default()
             },
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_shadowquic_port_hopping_yaml_and_convert() {
+        let yaml = r#"
+name: sq-test
+server: 127.0.0.1
+port: 443
+username: user
+password: pass
+server-name: example.com
+keep-alive-interval: 15000
+port-hopping:
+  enable: true
+  interval: 5s
+  interval-jitter: 2000
+"#;
+        let cfg: OutboundShadowQuic = serde_yaml::from_str(yaml).unwrap();
+        assert_eq!(cfg.keep_alive_interval, Some(15000));
+        let ph = cfg.port_hopping.as_ref().unwrap();
+        assert_eq!(ph.enable, Some(true));
+        assert_eq!(ph.interval, Some(5000));
+        assert_eq!(ph.interval_jitter, Some(2000));
+
+        let handler = Handler::try_from(&cfg).unwrap();
+        let dbg = format!("{handler:?}");
+        assert!(dbg.contains("enable: true"), "{dbg}");
+        assert!(dbg.contains("DurationMs(5000)"), "{dbg}");
+        assert!(dbg.contains("DurationMs(2000)"), "{dbg}");
+        assert!(dbg.contains("DurationMs(15000)"), "{dbg}");
+    }
+
+    #[test]
+    fn test_shadowquic_port_hopping_rejects_sub_second_interval() {
+        let yaml = r#"
+name: sq-bad
+server: 127.0.0.1
+port: 443
+username: user
+password: pass
+server-name: example.com
+port-hopping:
+  enable: true
+  interval: 500ms
+"#;
+        let cfg: OutboundShadowQuic = serde_yaml::from_str(yaml).unwrap();
+        let err = Handler::try_from(&cfg).unwrap_err();
+        assert!(err.to_string().contains("at least 1000ms"), "{err}");
     }
 }

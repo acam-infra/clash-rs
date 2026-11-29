@@ -499,6 +499,62 @@ pub struct OutboundShadowQuic {
     /// initial mtu as fixed mtu. This is useful for network with stable MTU
     /// and high packet loss.
     pub mtu_discovery: Option<bool>,
+    /// UDP source port hopping configuration for shadowquic >= 0.4.14.
+    pub port_hopping: Option<OutboundShadowQuicPortHopping>,
+}
+
+#[cfg(feature = "shadowquic")]
+#[derive(serde::Serialize, serde::Deserialize, Debug, Default, Clone)]
+#[serde(rename_all = "kebab-case")]
+pub struct OutboundShadowQuicPortHopping {
+    pub enable: Option<bool>,
+    /// Port hopping interval in milliseconds (or duration string like "120s"),
+    /// default 120000ms, minimum 1000ms.
+    #[serde(default, deserialize_with = "deserialize_opt_duration_ms")]
+    pub interval: Option<u64>,
+    /// Random jitter in milliseconds (or duration string like "30s") added to
+    /// interval, default 30000ms.
+    #[serde(default, deserialize_with = "deserialize_opt_duration_ms")]
+    pub interval_jitter: Option<u64>,
+}
+
+#[cfg(feature = "shadowquic")]
+fn deserialize_opt_duration_ms<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum RawDuration {
+        Num(u64),
+        Str(String),
+    }
+
+    match Option::<RawDuration>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(RawDuration::Num(v)) => Ok(Some(v)),
+        Some(RawDuration::Str(s)) => {
+            let trimmed = s.trim();
+            let (num_str, mult) = if let Some(v) = trimmed.strip_suffix("ms") {
+                (v.trim(), 1u64)
+            } else if let Some(v) = trimmed.strip_suffix("min") {
+                (v.trim(), 60_000u64)
+            } else if let Some(v) = trimmed.strip_suffix('s') {
+                (v.trim(), 1_000u64)
+            } else {
+                (trimmed, 1u64)
+            };
+            let n = num_str.parse::<u64>().map_err(|_| {
+                serde::de::Error::custom(format!(
+                    "invalid duration '{s}', expected integer ms or '<n>ms'/'<n>s'/'<n>min'"
+                ))
+            })?;
+            n.checked_mul(mult)
+                .map(Some)
+                .ok_or_else(|| serde::de::Error::custom("duration overflow"))
+        }
+    }
 }
 
 #[cfg(feature = "ssh")]
