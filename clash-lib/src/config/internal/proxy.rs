@@ -519,7 +519,9 @@ pub struct OutboundShadowQuicPortHopping {
 }
 
 #[cfg(feature = "shadowquic")]
-fn deserialize_opt_duration_ms<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+fn deserialize_opt_duration_ms<'de, D>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -547,7 +549,8 @@ where
             };
             let n = num_str.parse::<u64>().map_err(|_| {
                 serde::de::Error::custom(format!(
-                    "invalid duration '{s}', expected integer ms or '<n>ms'/'<n>s'/'<n>min'"
+                    "invalid duration '{s}', expected integer ms or \
+                     '<n>ms'/'<n>s'/'<n>min'"
                 ))
             })?;
             n.checked_mul(mult)

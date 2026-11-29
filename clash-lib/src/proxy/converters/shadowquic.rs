@@ -2,8 +2,8 @@ use shadowquic::config::{
     PortHoppingCfg, default_alpn, default_blackhole_detection,
     default_congestion_control, default_gso, default_initial_mtu,
     default_keep_alive_interval, default_min_mtu, default_mtu_discovery,
-    default_over_stream, default_port_hopping_enable,
-    default_port_hopping_interval, default_port_hopping_jitter, default_zero_rtt,
+    default_over_stream, default_port_hopping_enable, default_port_hopping_interval,
+    default_port_hopping_jitter, default_zero_rtt,
 };
 
 use crate::{
