@@ -37,7 +37,8 @@ use super::{
 };
 use crate::app::dispatcher::InstrumentedStream;
 // This is ugly, it may be exposed better by shadowquic in the future
-type SQConn = shadowquic::squic::SQConn<<EndClient as QuicClient>::C>;
+type SQConn =
+    shadowquic::squic::outbound::SQClientConn<<EndClient as QuicClient>::C>;
 pub type HandlerOptions = config::ShadowQuicClientCfg;
 
 #[cfg(socket_mark)]
