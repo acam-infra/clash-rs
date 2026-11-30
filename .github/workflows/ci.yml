@@ -72,9 +72,9 @@ jobs:
             TITLE="clash-rs latest (${GITHUB_SHA::8})"
           fi
           NOTES="Automated mainstream multi-platform build from \`${GITHUB_SHA}\` (Linux x86_64/arm64, macOS arm64/x86_64, Windows x86_64/arm64 static-crt)."
-          if gh release view "${TAG}" >/dev/null 2>&1; then
-            gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}"
-            gh release upload "${TAG}" dist/* --clobber
+          if gh release view "${TAG}" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" -R "${GITHUB_REPOSITORY}" --title "${TITLE}" --notes "${NOTES}"
+            gh release upload "${TAG}" -R "${GITHUB_REPOSITORY}" dist/* --clobber
           else
-            gh release create "${TAG}" dist/* --title "${TITLE}" --notes "${NOTES}" --target "${GITHUB_SHA}"
+            gh release create "${TAG}" -R "${GITHUB_REPOSITORY}" dist/* --title "${TITLE}" --notes "${NOTES}" --target "${GITHUB_SHA}"
           fi
