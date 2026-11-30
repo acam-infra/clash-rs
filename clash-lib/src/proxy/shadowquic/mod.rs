@@ -156,8 +156,41 @@ impl Handler {
         {
             return Ok(x.clone());
         }
-        let newconn = ep.get_conn().await.map_err(|x| {
-            io::Error::other(format!("can't open shadowquic connection due to:{x}"))
+        const CONNECT_TIMEOUT: std::time::Duration =
+            std::time::Duration::from_secs(10);
+        let mut last_err = None;
+        let mut opened = None;
+        for attempt in 0..2 {
+            match tokio::time::timeout(CONNECT_TIMEOUT, ep.get_conn()).await {
+                Ok(Ok(c)) => {
+                    opened = Some(c);
+                    break;
+                }
+                Ok(Err(e)) => {
+                    tracing::warn!(
+                        attempt = attempt + 1,
+                        "shadowquic connect failed: {e}"
+                    );
+                    last_err = Some(format!("{e}"));
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        attempt = attempt + 1,
+                        "shadowquic connect timed out after {}s",
+                        CONNECT_TIMEOUT.as_secs()
+                    );
+                    last_err = Some(format!(
+                        "timed out after {}s",
+                        CONNECT_TIMEOUT.as_secs()
+                    ));
+                }
+            }
+        }
+        let newconn = opened.ok_or_else(|| {
+            io::Error::other(format!(
+                "can't open shadowquic connection due to:{}",
+                last_err.unwrap_or_else(|| "unknown error".to_string())
+            ))
         })?;
         conn.replace(newconn.clone());
         Ok(newconn)
