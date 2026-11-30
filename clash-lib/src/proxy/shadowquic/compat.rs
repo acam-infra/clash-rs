@@ -18,7 +18,7 @@ pub struct UdpSessionWrapper {
     pub src_addr: SocksAddr, /* source address of local socket, bound during
                               * associate task
                               * started */
-    pub _conn: SQConn,
+    pub _conn: Option<SQConn>,
 }
 impl Sink<UdpPacket> for UdpSessionWrapper {
     type Error = io::Error;
@@ -51,7 +51,9 @@ impl Sink<UdpPacket> for UdpSessionWrapper {
         self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Result<(), Self::Error>> {
-        self.get_mut().s.poll_close_unpin(cx).map_err(new_io_error)
+        let this = self.get_mut();
+        this._conn = None;
+        this.s.poll_close_unpin(cx).map_err(new_io_error)
     }
 }
 
@@ -62,7 +64,18 @@ impl Stream for UdpSessionWrapper {
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
-        self.r.poll_recv(cx).map(|x| {
+        if self
+            ._conn
+            .as_ref()
+            .is_some_and(|c| c.close_reason().is_some())
+        {
+            self._conn = None;
+        }
+        let poll = self.r.poll_recv(cx);
+        if matches!(poll, std::task::Poll::Ready(None)) {
+            self._conn = None;
+        }
+        poll.map(|x| {
             x.map(|x| UdpPacket {
                 data: x.0.into(),
                 src_addr: to_clash_socks_addr(x.1),

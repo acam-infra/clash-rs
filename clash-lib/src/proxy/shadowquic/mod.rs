@@ -6,16 +6,15 @@ use std::{
 use async_trait::async_trait;
 
 use compat::UdpSessionWrapper;
-#[cfg(socket_mark)]
-use shadowquic::utils::socket_opt::SocketFactory;
 use shadowquic::{
     config,
     dns::ResolverManager,
     msgs::socks5::SocksAddr as SQAddr,
     quic::QuicClient,
     shadowquic::{EndClient, outbound::ShadowQuicClient},
+    utils::socket_opt::SocketFactory,
 };
-use tokio::sync::{OnceCell, RwLock};
+use tokio::sync::{Mutex, OnceCell, RwLock};
 use tokio_util::sync::PollSender;
 mod compat;
 use crate::{
@@ -63,6 +62,7 @@ pub struct Handler {
     ep: OnceCell<ShadowQuicClient>, /* Must be created after session since server
                                      * addr needs to be resolved */
     conn: RwLock<Option<SQConn>>,
+    connect_lock: Mutex<()>,
 }
 impl Debug for Handler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -76,6 +76,7 @@ impl Handler {
             opts,
             ep: Default::default(),
             conn: Default::default(),
+            connect_lock: Default::default(),
         }
     }
 
@@ -150,18 +151,20 @@ impl Handler {
         {
             return Ok(x.clone());
         }
-        let mut conn = self.conn.write().await;
-        if let Some(x) = conn.as_ref()
+        let _connect_guard = self.connect_lock.lock().await;
+        if let Some(x) = &*self.conn.read().await
             && x.close_reason().is_none()
         {
             return Ok(x.clone());
         }
-        const CONNECT_TIMEOUT: std::time::Duration =
-            std::time::Duration::from_secs(10);
+        const CONNECT_TIMEOUTS: [std::time::Duration; 2] = [
+            std::time::Duration::from_secs(2),
+            std::time::Duration::from_secs(4),
+        ];
         let mut last_err = None;
         let mut opened = None;
-        for attempt in 0..2 {
-            match tokio::time::timeout(CONNECT_TIMEOUT, ep.get_conn()).await {
+        for (attempt, timeout_dur) in CONNECT_TIMEOUTS.into_iter().enumerate() {
+            match tokio::time::timeout(timeout_dur, ep.get_conn()).await {
                 Ok(Ok(c)) => {
                     opened = Some(c);
                     break;
@@ -177,12 +180,30 @@ impl Handler {
                     tracing::warn!(
                         attempt = attempt + 1,
                         "shadowquic connect timed out after {}s",
-                        CONNECT_TIMEOUT.as_secs()
+                        timeout_dur.as_secs()
                     );
                     last_err = Some(format!(
                         "timed out after {}s",
-                        CONNECT_TIMEOUT.as_secs()
+                        timeout_dur.as_secs()
                     ));
+                }
+            }
+            if attempt == 0
+                && let Some(end) = ep.quic_end.get()
+            {
+                match ep.socket_factory.create_socket().await {
+                    Ok(sock) => {
+                        if let Err(e) = end.rebind(sock.into()) {
+                            tracing::warn!(
+                                "shadowquic retry rebind failed: {e}"
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "shadowquic retry create_socket failed: {e}"
+                        );
+                    }
                 }
             }
         }
@@ -192,7 +213,7 @@ impl Handler {
                 last_err.unwrap_or_else(|| "unknown error".to_string())
             ))
         })?;
-        conn.replace(newconn.clone());
+        self.conn.write().await.replace(newconn.clone());
         Ok(newconn)
     }
 }
@@ -268,7 +289,7 @@ impl OutboundHandler for Handler {
             s: PollSender::new(socket.0),
             r: socket.1,
             src_addr: sess.source.into(),
-            _conn: conn,
+            _conn: Some(conn),
         });
         chain.append_to_chain(self.name()).await;
         Ok(Box::new(chain))
@@ -323,7 +344,12 @@ fn to_clash_socks_addr(x: SQAddr) -> SocksAddr {
             SocksAddr::Ip(SocketAddr::new(ip.into(), x.port))
         }
         shadowquic::msgs::socks5::AddrOrDomain::Domain(domain) => {
-            SocksAddr::Domain(String::from_utf8(domain.contents).unwrap(), x.port)
+            SocksAddr::Domain(
+                String::from_utf8(domain.contents).unwrap_or_else(|e| {
+                    String::from_utf8_lossy(&e.into_bytes()).into_owned()
+                }),
+                x.port,
+            )
         }
     }
 }

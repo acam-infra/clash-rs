@@ -53,6 +53,22 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
             None => Default::default(),
         };
 
+        let initial_mtu = s.initial_mtu.unwrap_or_else(default_initial_mtu);
+        if initial_mtu < 1200 {
+            return Err(crate::Error::InvalidConfig(format!(
+                "shadowquic initial-mtu must be at least 1200, got {initial_mtu}"
+            )));
+        }
+        let min_mtu = s
+            .min_mtu
+            .unwrap_or_else(|| default_min_mtu().min(initial_mtu));
+        if min_mtu < 1200 || min_mtu > initial_mtu {
+            return Err(crate::Error::InvalidConfig(format!(
+                "shadowquic min-mtu ({min_mtu}) must be between 1200 and \
+                 initial-mtu ({initial_mtu})"
+            )));
+        }
+
         Ok(Handler::new(
             s.common_opts.name.clone(),
             HandlerOptions {
@@ -65,14 +81,14 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
                 username: s.username.clone(),
                 server_name: s.server_name.clone(),
                 alpn: s.alpn.clone().unwrap_or(default_alpn()),
-                initial_mtu: s.initial_mtu.unwrap_or(default_initial_mtu()),
+                initial_mtu,
                 congestion_control: s
                     .congestion_control
                     .clone()
                     .unwrap_or(default_congestion_control()),
                 zero_rtt: s.zero_rtt.unwrap_or(default_zero_rtt()),
                 over_stream: s.over_stream.unwrap_or(default_over_stream()),
-                min_mtu: s.min_mtu.unwrap_or(default_min_mtu()),
+                min_mtu,
                 keep_alive_interval: s
                     .keep_alive_interval
                     .map(|v| (v as u64).into())
@@ -143,5 +159,66 @@ port-hopping:
         let cfg: OutboundShadowQuic = serde_yaml::from_str(yaml).unwrap();
         let err = Handler::try_from(&cfg).unwrap_err();
         assert!(err.to_string().contains("at least 1000ms"), "{err}");
+    }
+
+    #[test]
+    fn test_shadowquic_initial_mtu_1200_clamps_default_min_mtu() {
+        let yaml = r#"
+name: sq-mtu-1200
+server: 127.0.0.1
+port: 443
+username: user
+password: pass
+server-name: example.com
+initial-mtu: 1200
+"#;
+        let cfg: OutboundShadowQuic = serde_yaml::from_str(yaml).unwrap();
+        let handler = Handler::try_from(&cfg).unwrap();
+        let dbg = format!("{handler:?}");
+        assert!(dbg.contains("initial_mtu: 1200"), "{dbg}");
+        assert!(dbg.contains("min_mtu: 1200"), "{dbg}");
+    }
+
+    #[test]
+    fn test_shadowquic_rejects_initial_mtu_below_1200() {
+        let yaml = r#"
+name: sq-mtu-low
+server: 127.0.0.1
+port: 443
+username: user
+password: pass
+server-name: example.com
+initial-mtu: 1100
+"#;
+        let cfg: OutboundShadowQuic = serde_yaml::from_str(yaml).unwrap();
+        let err = Handler::try_from(&cfg).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("shadowquic initial-mtu must be at least 1200, got 1100"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn test_shadowquic_rejects_min_mtu_greater_than_initial_mtu() {
+        let yaml = r#"
+name: sq-mtu-mismatch
+server: 127.0.0.1
+port: 443
+username: user
+password: pass
+server-name: example.com
+initial-mtu: 1200
+min-mtu: 1290
+"#;
+        let cfg: OutboundShadowQuic = serde_yaml::from_str(yaml).unwrap();
+        let err = Handler::try_from(&cfg).unwrap_err();
+        assert!(
+            err.to_string().contains(
+                "shadowquic min-mtu (1290) must be between 1200 and \
+                 initial-mtu (1200)"
+            ),
+            "{err}"
+        );
     }
 }
