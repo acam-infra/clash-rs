@@ -104,6 +104,10 @@ fn build_handler(
     #[allow(unused)] dns_resolver: Option<ThreadSafeDNSResolver>,
 ) -> Option<Arc<dyn InboundHandlerTrait>> {
     let fw_mark = listener.common_opts().fw_mark;
+    let dispatcher = Arc::new(dispatcher.with_inbound_meta(
+        Some(listener.common_opts().name.clone()),
+        Some(listener.common_opts().port),
+    ));
     match listener {
         InboundOpts::Http { common_opts, .. } => Some(Arc::new(HttpInbound::new(
             (common_opts.listen.0, common_opts.port).into(),

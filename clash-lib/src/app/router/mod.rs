@@ -433,6 +433,18 @@ pub fn map_rule_type(
         RuleKind::InUser { user, target } => {
             Box::new(rules::in_user::InUser { user, target })
         }
+        RuleKind::InName { name, target } => {
+            Box::new(rules::in_name::InName { name, target })
+        }
+        RuleKind::InPort {
+            target,
+            ports,
+            raw_ports,
+        } => Box::new(rules::in_port::InPort {
+            ports,
+            raw: raw_ports,
+            target,
+        }),
         RuleKind::ProcessName {
             process_name,
             target,
