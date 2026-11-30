@@ -38,6 +38,9 @@ const CMD_FIN: u8 = 3;
 const CMD_SETTINGS: u8 = 4;
 const CMD_ALERT: u8 = 5;
 const CMD_UPDATE_PADDING_SCHEME: u8 = 6;
+const CMD_SYNACK: u8 = 7;
+const CMD_HEART_REQUEST: u8 = 8;
+const CMD_HEART_RESPONSE: u8 = 9;
 const CMD_SERVER_SETTINGS: u8 = 10;
 /// Stream ID used for our single-stream multiplexing.
 const STREAM_ID: u32 = 1;
@@ -222,7 +225,6 @@ impl Handler {
                             if let Err(err) = remote_write.flush().await {
                                 debug!("anytls {} flush FIN failed: {}", name_a, err);
                             }
-                            cancel_a.cancel();
                             break;
                         }
 
@@ -258,32 +260,9 @@ impl Handler {
                             }
                         };
 
-                        if stream_id != STREAM_ID {
-                            debug!(
-                                "anytls {} ignores frame for unexpected stream id {}",
-                                name_b, stream_id
-                            );
-                            continue;
-                        }
-
                         match cmd {
-                            CMD_PSH => {
-                                if let Err(err) = relay_write.write_all(&data).await {
-                                    debug!("anytls {} relay write failed: {}", name_b, err);
-                                    cancel_b.cancel();
-                                    break;
-                                }
-                            }
-                            CMD_FIN => {
-                                if let Err(err) = relay_write.shutdown().await {
-                                    debug!(
-                                        "anytls {} relay shutdown failed: {}",
-                                        name_b, err
-                                    );
-                                }
-                                cancel_b.cancel();
-                                break;
-                            }
+                            // Session-level control frames (typically carry
+                            // stream_id == 0).
                             CMD_ALERT => {
                                 let msg = String::from_utf8_lossy(&data);
                                 warn!("anytls {} alert: {}", name_b, msg);
@@ -291,10 +270,70 @@ impl Handler {
                                 cancel_b.cancel();
                                 break;
                             }
-                            // v2: server settings / padding-scheme update — read
-                            // and discard; we use a fixed no-padding scheme.
-                            CMD_SERVER_SETTINGS | CMD_UPDATE_PADDING_SCHEME => {}
-                            CMD_WASTE | CMD_SYN | CMD_SETTINGS => {}
+                            // v2: server settings / padding-scheme update /
+                            // heartbeat / padding waste — read and discard;
+                            // we use a fixed no-padding scheme.
+                            CMD_SERVER_SETTINGS
+                            | CMD_UPDATE_PADDING_SCHEME
+                            | CMD_WASTE
+                            | CMD_SETTINGS
+                            | CMD_HEART_REQUEST
+                            | CMD_HEART_RESPONSE => {}
+                            CMD_SYNACK => {
+                                if stream_id != STREAM_ID {
+                                    debug!(
+                                        "anytls {} ignores SYNACK for unexpected \
+                                         stream id {}",
+                                        name_b, stream_id
+                                    );
+                                    continue;
+                                }
+                                if !data.is_empty() {
+                                    warn!(
+                                        "anytls {} synack error: {}",
+                                        name_b,
+                                        String::from_utf8_lossy(&data)
+                                    );
+                                    let _ = relay_write.shutdown().await;
+                                    cancel_b.cancel();
+                                    break;
+                                } else {
+                                    debug!("anytls {} synack ok", name_b);
+                                }
+                            }
+                            CMD_PSH => {
+                                if stream_id != STREAM_ID {
+                                    debug!(
+                                        "anytls {} ignores PSH for unexpected \
+                                         stream id {}",
+                                        name_b, stream_id
+                                    );
+                                    continue;
+                                }
+                                if let Err(err) = relay_write.write_all(&data).await {
+                                    debug!("anytls {} relay write failed: {}", name_b, err);
+                                    cancel_b.cancel();
+                                    break;
+                                }
+                            }
+                            CMD_FIN => {
+                                if stream_id != STREAM_ID {
+                                    debug!(
+                                        "anytls {} ignores FIN for unexpected \
+                                         stream id {}",
+                                        name_b, stream_id
+                                    );
+                                    continue;
+                                }
+                                if let Err(err) = relay_write.shutdown().await {
+                                    debug!(
+                                        "anytls {} relay shutdown failed: {}",
+                                        name_b, err
+                                    );
+                                }
+                                break;
+                            }
+                            CMD_SYN => {}
                             _ => {}
                         }
                     }
@@ -806,6 +845,107 @@ mod tests {
         let mut recv_buf = vec![0u8; payload.len()];
         app.read_exact(&mut recv_buf).await.unwrap();
         assert_eq!(recv_buf, payload);
+    }
+
+    #[tokio::test]
+    async fn test_open_anytls_stream_handles_session_alert_and_synack_error() {
+        let h = make_handler(false, false);
+        let sess = Session {
+            destination: SocksAddr::try_from(("1.2.3.4".to_owned(), 80)).unwrap(),
+            ..Default::default()
+        };
+
+        // Case 1: Session-level CMD_ALERT with stream_id == 0 closes app stream.
+        {
+            let (client, mut server) = duplex(65536);
+            let mut app =
+                h.open_anytls_stream(Box::new(client), &sess).await.unwrap();
+
+            let mut hash_buf = [0u8; 32];
+            server.read_exact(&mut hash_buf).await.unwrap();
+            server.read_u16().await.unwrap();
+            read_frame_raw(&mut server).await; // SETTINGS
+            read_frame_raw(&mut server).await; // SYN
+            read_frame_raw(&mut server).await; // PSH (dest)
+
+            Handler::write_frame(&mut server, CMD_ALERT, 0, b"padding mismatch")
+                .await
+                .unwrap();
+
+            let mut buf = [0u8; 16];
+            let n = app.read(&mut buf).await.unwrap();
+            assert_eq!(
+                n, 0,
+                "session-level CMD_ALERT(sid=0) must close app stream"
+            );
+        }
+
+        // Case 2: Non-empty CMD_SYNACK error closes app stream.
+        {
+            let (client, mut server) = duplex(65536);
+            let mut app =
+                h.open_anytls_stream(Box::new(client), &sess).await.unwrap();
+
+            let mut hash_buf = [0u8; 32];
+            server.read_exact(&mut hash_buf).await.unwrap();
+            server.read_u16().await.unwrap();
+            read_frame_raw(&mut server).await; // SETTINGS
+            read_frame_raw(&mut server).await; // SYN
+            read_frame_raw(&mut server).await; // PSH (dest)
+
+            Handler::write_frame(
+                &mut server,
+                CMD_SYNACK,
+                STREAM_ID,
+                b"dial upstream timeout",
+            )
+            .await
+            .unwrap();
+
+            let mut buf = [0u8; 16];
+            let n = app.read(&mut buf).await.unwrap();
+            assert_eq!(n, 0, "non-empty CMD_SYNACK must close app stream");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_open_anytls_stream_half_close_preserves_downlink() {
+        let h = make_handler(false, false);
+        let sess = Session {
+            destination: SocksAddr::try_from(("1.2.3.4".to_owned(), 80)).unwrap(),
+            ..Default::default()
+        };
+        let (client, mut server) = duplex(65536);
+        let mut app = h.open_anytls_stream(Box::new(client), &sess).await.unwrap();
+
+        let mut hash_buf = [0u8; 32];
+        server.read_exact(&mut hash_buf).await.unwrap();
+        server.read_u16().await.unwrap();
+        read_frame_raw(&mut server).await; // SETTINGS
+        read_frame_raw(&mut server).await; // SYN
+        read_frame_raw(&mut server).await; // PSH (dest)
+
+        // Client half-closes its write side (triggers uplink CMD_FIN).
+        app.shutdown().await.unwrap();
+
+        let (cmd, sid, data) = read_frame_raw(&mut server).await;
+        assert_eq!(cmd, CMD_FIN);
+        assert_eq!(sid, STREAM_ID);
+        assert!(data.is_empty());
+
+        // Server sends downlink data after receiving client FIN, followed by
+        // server FIN.
+        let payload = b"late server response after client half-close";
+        Handler::write_frame(&mut server, CMD_PSH, STREAM_ID, payload)
+            .await
+            .unwrap();
+        Handler::write_frame(&mut server, CMD_FIN, STREAM_ID, &[])
+            .await
+            .unwrap();
+
+        let mut received = Vec::new();
+        app.read_to_end(&mut received).await.unwrap();
+        assert_eq!(received, payload);
     }
 
     #[tokio::test]

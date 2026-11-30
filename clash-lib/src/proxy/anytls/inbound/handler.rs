@@ -456,7 +456,6 @@ async fn handle_tcp_relay(
                             debug!("anytls inbound send FIN failed (src={src_addr}): {err}");
                         }
                         let _ = remote_write.flush().await;
-                        cancel_a.cancel();
                         break;
                     }
                     let mut psh_header = bytes::BytesMut::with_capacity(7);
@@ -521,11 +520,10 @@ async fn handle_tcp_relay(
                             }
                             // Client finished sending — shutdown the write side.
                             let _ = relay_write.shutdown().await;
-                            cancel_b.cancel();
                             break;
                         }
                         CMD_ALERT => {
-                            if sid != stream_id {
+                            if sid != 0 && sid != stream_id {
                                 continue;
                             }
                             let msg = String::from_utf8_lossy(&data);
