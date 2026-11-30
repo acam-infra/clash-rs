@@ -379,7 +379,7 @@ impl RuleType {
                     payload.split('/').map(|s| s.trim().to_string()).collect();
                 if names.is_empty() || names.iter().any(|n| n.is_empty()) {
                     return Err(Error::InvalidConfig(format!(
-                        "IN-NAME payload cannot be empty or contain empty                          segments: `{payload}`"
+                        "IN-NAME payload cannot be empty or contain empty segments: `{payload}`"
                     )));
                 }
                 Ok(RuleKind::InName {
@@ -676,7 +676,7 @@ mod tests {
                 .unwrap();
         assert_eq!(r1.target(), "US-PROXY");
         assert!(
-            matches!(r1.kind(), RuleKind::InName { names, .. } if names == ["mixed-us", "mixed-jp"])
+            matches!(r1.kind(), RuleKind::InName { names, .. } if names.as_slice() == ["mixed-us", "mixed-jp"])
         );
 
         assert!(RuleType::try_from("IN-NAME, ,US-PROXY".to_string()).is_err());
