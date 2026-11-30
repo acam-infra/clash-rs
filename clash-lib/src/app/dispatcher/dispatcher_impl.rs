@@ -38,6 +38,7 @@ use super::statistics_manager::Manager;
 // Classic AEAD ciphers cap at 0x3FFF (16383 bytes) so they are unaffected.
 const DEFAULT_BUFFER_SIZE: usize = 64 * 1024;
 
+#[derive(Clone)]
 pub struct Dispatcher {
     outbound_manager: ThreadSafeOutboundManager,
     router: ArcRouter,
@@ -45,6 +46,8 @@ pub struct Dispatcher {
     mode: Arc<RwLock<RunMode>>,
     manager: Arc<Manager>,
     tcp_buffer_size: usize,
+    inbound_name: Option<String>,
+    inbound_port: Option<u16>,
 }
 
 impl Debug for Dispatcher {
@@ -69,6 +72,28 @@ impl Dispatcher {
             mode: Arc::new(RwLock::new(mode)),
             manager: statistics_manager,
             tcp_buffer_size: tcp_buffer_size.unwrap_or(DEFAULT_BUFFER_SIZE),
+            inbound_name: None,
+            inbound_port: None,
+        }
+    }
+
+    pub(crate) fn with_inbound_meta(
+        &self,
+        inbound_name: Option<String>,
+        inbound_port: Option<u16>,
+    ) -> Self {
+        let mut cloned = self.clone();
+        cloned.inbound_name = inbound_name;
+        cloned.inbound_port = inbound_port;
+        cloned
+    }
+
+    fn apply_inbound_meta(&self, sess: &mut Session) {
+        if sess.inbound_name.is_none() {
+            sess.inbound_name = self.inbound_name.clone();
+        }
+        if sess.inbound_port.is_none() {
+            sess.inbound_port = self.inbound_port;
         }
     }
 
@@ -113,6 +138,7 @@ impl Dispatcher {
         mut lhs: Box<dyn ProxyStream>,
         proxy: Option<&str>,
     ) {
+        self.apply_inbound_meta(&mut sess);
         let dest: SocksAddr =
             match reverse_lookup(&self.resolver, &sess.destination).await {
                 Some(dest) => dest,
@@ -264,10 +290,11 @@ impl Dispatcher {
 
     pub(crate) fn datagram_session(
         &self,
-        sess: Session,
+        mut sess: Session,
         udp_inbound: AnyInboundDatagram,
         proxy: Option<String>,
     ) -> impl Future<Output = ()> + Send + use<> {
+        self.apply_inbound_meta(&mut sess);
         let outbound_handle_guard = TimeoutUdpSessionManager::new();
 
         let router = self.router.clone();

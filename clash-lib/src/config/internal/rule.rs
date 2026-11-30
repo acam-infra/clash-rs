@@ -102,6 +102,15 @@ pub enum RuleKind {
         user: String,
         target: String,
     },
+    InName {
+        name: String,
+        target: String,
+    },
+    InPort {
+        target: String,
+        ports: Vec<PortRange>,
+        raw_ports: String,
+    },
     ProcessName {
         process_name: String,
         target: String,
@@ -219,6 +228,8 @@ impl RuleType {
             | RuleKind::DSTPort { target, .. }
             | RuleKind::InType { target, .. }
             | RuleKind::InUser { target, .. }
+            | RuleKind::InName { target, .. }
+            | RuleKind::InPort { target, .. }
             | RuleKind::ProcessName { target, .. }
             | RuleKind::ProcessPath { target, .. }
             | RuleKind::RuleSet { target, .. }
@@ -264,6 +275,8 @@ impl Display for RuleType {
             RuleKind::DSTPort { .. } => write!(f, "DST-PORT"),
             RuleKind::InType { .. } => write!(f, "IN-TYPE"),
             RuleKind::InUser { .. } => write!(f, "IN-USER"),
+            RuleKind::InName { .. } => write!(f, "IN-NAME"),
+            RuleKind::InPort { .. } => write!(f, "IN-PORT"),
             RuleKind::ProcessName { .. } => write!(f, "PROCESS-NAME"),
             RuleKind::ProcessPath { .. } => write!(f, "PROCESS-PATH"),
             RuleKind::RuleSet { .. } => write!(f, "RULE-SET"),
@@ -358,6 +371,26 @@ impl RuleType {
                 Ok(RuleKind::InUser {
                     user: user.to_string(),
                     target: target.to_string(),
+                })
+            }
+            "IN-NAME" => {
+                let name = payload.trim();
+                if name.is_empty() {
+                    return Err(Error::InvalidConfig(
+                        "IN-NAME payload cannot be empty".to_string(),
+                    ));
+                }
+                Ok(RuleKind::InName {
+                    name: name.to_string(),
+                    target: target.to_string(),
+                })
+            }
+            "IN-PORT" => {
+                let ports = parse_ports(payload)?;
+                Ok(RuleKind::InPort {
+                    target: target.to_string(),
+                    ports,
+                    raw_ports: payload.to_string(),
                 })
             }
             "PROCESS-NAME" => Ok(RuleKind::ProcessName {
@@ -631,5 +664,26 @@ mod tests {
         assert!(parse_ports("").is_err());
         assert!(RuleType::try_from("DST-PORT,70000,DIRECT".to_string()).is_err());
         assert!(RuleType::try_from("DST-PORT,100-50,DIRECT".to_string()).is_err());
+    }
+
+    #[test]
+    fn test_parse_in_name_and_in_port() {
+        let r1 = RuleType::try_from("IN-NAME,mixed-us,US-PROXY".to_string()).unwrap();
+        assert_eq!(r1.target(), "US-PROXY");
+        assert!(matches!(r1.kind(), RuleKind::InName { name, .. } if name == "mixed-us"));
+
+        let err = RuleType::try_from("IN-NAME, ,US-PROXY".to_string());
+        assert!(err.is_err());
+
+        let r2 = RuleType::try_from("IN-PORT,7890/17890-17895,JP-PROXY".to_string()).unwrap();
+        assert_eq!(r2.target(), "JP-PROXY");
+        assert!(matches!(r2.kind(), RuleKind::InPort { ports, .. } if ports.len() == 2));
+
+        let r3 = RuleType::try_from(
+            "AND,((IN-NAME,mixed-us),(IN-PORT,17890)),US-PROXY".to_string(),
+        )
+        .unwrap();
+        assert_eq!(r3.target(), "US-PROXY");
+        assert!(matches!(r3.kind(), RuleKind::Composite { operator, .. } if operator == "AND"));
     }
 }

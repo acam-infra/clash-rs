@@ -486,6 +486,10 @@ pub struct Session {
     /// Set by the Shadowsocks inbound before dispatch; used for per-user
     /// traffic attribution.
     pub inbound_user: Option<String>,
+    /// Name (tag) of the inbound listener that accepted this session.
+    pub inbound_name: Option<String>,
+    /// Listening port of the inbound listener that accepted this session.
+    pub inbound_port: Option<u16>,
 }
 
 impl Session {
@@ -520,6 +524,12 @@ impl Session {
         if let Some(ref user) = self.inbound_user {
             rv.insert("inboundUser".to_string(), Box::new(user.clone()) as _);
         }
+        if let Some(ref name) = self.inbound_name {
+            rv.insert("inboundName".to_string(), Box::new(name.clone()) as _);
+        }
+        if let Some(port) = self.inbound_port {
+            rv.insert("inboundPort".to_string(), Box::new(port) as _);
+        }
         rv
     }
 }
@@ -538,6 +548,8 @@ impl Default for Session {
             asn: None,
             traffic_stats: None,
             inbound_user: None,
+            inbound_name: None,
+            inbound_port: None,
         }
     }
 }
@@ -587,6 +599,8 @@ impl Clone for Session {
             asn: self.asn.clone(),
             traffic_stats: self.traffic_stats.clone(),
             inbound_user: self.inbound_user.clone(),
+            inbound_name: self.inbound_name.clone(),
+            inbound_port: self.inbound_port,
         }
     }
 }
