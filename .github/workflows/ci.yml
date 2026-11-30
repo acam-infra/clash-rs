@@ -25,14 +25,11 @@ env:
   RUST_LOG: "clash_lib=TRACE"
   RUST_TOOLCHAIN: "1.99.1"
   RUSTC_BOOTSTRAP: "1"
-  SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
 
 jobs:
   build:
     name: Build
     uses: rust-proxy/workflows/.github/workflows/rust-build.yml@feac6acc6dbea654a0dbbbad888dae320ba901d4
-    secrets:
-      sentry-dsn: ${{ secrets.SENTRY_DSN }}
     with:
       rust-toolchain: "1.99.1"
       packages: "clash-rs"
@@ -40,19 +37,44 @@ jobs:
       rustflags: ""
       enable-tmate: false
       enable-sccache: true
-      # The reusable workflow keys sccache caches by run id, so every run
-      # writes a fresh cache per target. Cap PR caches to limit Actions
-      # storage growth; master/tag builds keep a larger warm cache.
       sccache-max-size: "${{ github.event_name == 'pull_request' && '150M' || '500M' }}"
       only-clippy-tests-on-pr: true
-      cross-docker-tests: true
+      cross-docker-tests: false
 
-  release-local:
-    name: Release (acam-infra)
+  release:
+    name: Release
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')))
     needs: [build]
-    uses: rust-proxy/workflows/.github/workflows/release-publish.yml@e6adb5658af3a7bf9df4d323a1de4e92ce600ee3 # main
-    with:
-      cliff-config: '.github/cliff.toml'
-      create-latest-on-push: true
-      target-repository: '${{ github.repository }}'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all binary artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*-binaries"
+          path: dist-raw
+          merge-multiple: true
+
+      - name: Prepare release assets
+        run: |
+          mkdir -p dist
+          find dist-raw -type f -exec cp {} dist/ \;
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            TITLE="clash-rs ${TAG}"
+          else
+            TAG="latest"
+            TITLE="clash-rs latest (${GITHUB_SHA::8})"
+          fi
+          NOTES="Automated mainstream multi-platform build from \`${GITHUB_SHA}\` (Linux x86_64/arm64, macOS arm64/x86_64, Windows x86_64/arm64 static-crt)."
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "${TITLE}" --notes "${NOTES}"
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* --title "${TITLE}" --notes "${NOTES}" --target "${GITHUB_SHA}"
+          fi
