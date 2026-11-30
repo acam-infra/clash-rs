@@ -26,18 +26,24 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
     fn try_from(s: &OutboundShadowQuic) -> Result<Self, Self::Error> {
         let port_hopping = match &s.port_hopping {
             Some(ph) => {
+                let enable = ph.enable.unwrap_or_else(default_port_hopping_enable);
                 let interval_ms = ph
                     .interval
                     .unwrap_or_else(|| *default_port_hopping_interval());
-                if interval_ms < 1000 {
+                if enable && interval_ms < 1000 {
                     return Err(crate::Error::InvalidConfig(format!(
                         "shadowquic port-hopping.interval must be at least 1000ms, \
                          got {interval_ms}ms"
                     )));
                 }
+                let interval = if interval_ms >= 1000 {
+                    interval_ms.into()
+                } else {
+                    default_port_hopping_interval()
+                };
                 PortHoppingCfg {
-                    enable: ph.enable.unwrap_or_else(default_port_hopping_enable),
-                    interval: interval_ms.into(),
+                    enable,
+                    interval,
                     interval_jitter: ph
                         .interval_jitter
                         .map(Into::into)
