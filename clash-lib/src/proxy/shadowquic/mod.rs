@@ -182,10 +182,8 @@ impl Handler {
                         "shadowquic connect timed out after {}s",
                         timeout_dur.as_secs()
                     );
-                    last_err = Some(format!(
-                        "timed out after {}s",
-                        timeout_dur.as_secs()
-                    ));
+                    last_err =
+                        Some(format!("timed out after {}s", timeout_dur.as_secs()));
                 }
             }
             if attempt == 0
@@ -194,15 +192,11 @@ impl Handler {
                 match ep.socket_factory.create_socket().await {
                     Ok(sock) => {
                         if let Err(e) = end.rebind(sock.into()) {
-                            tracing::warn!(
-                                "shadowquic retry rebind failed: {e}"
-                            );
+                            tracing::warn!("shadowquic retry rebind failed: {e}");
                         }
                     }
                     Err(e) => {
-                        tracing::warn!(
-                            "shadowquic retry create_socket failed: {e}"
-                        );
+                        tracing::warn!("shadowquic retry create_socket failed: {e}");
                     }
                 }
             }
@@ -343,14 +337,12 @@ fn to_clash_socks_addr(x: SQAddr) -> SocksAddr {
         shadowquic::msgs::socks5::AddrOrDomain::V6(ip) => {
             SocksAddr::Ip(SocketAddr::new(ip.into(), x.port))
         }
-        shadowquic::msgs::socks5::AddrOrDomain::Domain(domain) => {
-            SocksAddr::Domain(
-                String::from_utf8(domain.contents).unwrap_or_else(|e| {
-                    String::from_utf8_lossy(&e.into_bytes()).into_owned()
-                }),
-                x.port,
-            )
-        }
+        shadowquic::msgs::socks5::AddrOrDomain::Domain(domain) => SocksAddr::Domain(
+            String::from_utf8(domain.contents).unwrap_or_else(|e| {
+                String::from_utf8_lossy(&e.into_bytes()).into_owned()
+            }),
+            x.port,
+        ),
     }
 }
 

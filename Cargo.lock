@@ -8161,7 +8161,7 @@ dependencies = [
 [[package]]
 name = "shadowquic"
 version = "0.4.14"
-source = "git+https://github.com/spongebob888/shadowquic?rev=4c7cfd39bed35895fc6d866c40be4ce678f608c9#4c7cfd39bed35895fc6d866c40be4ce678f608c9"
+source = "git+https://github.com/acam-infra/shadowquic?rev=eb0c3e6f24f78a070f898ae841e0bcbf081573b0#eb0c3e6f24f78a070f898ae841e0bcbf081573b0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -8200,7 +8200,7 @@ dependencies = [
 [[package]]
 name = "shadowquic-macros"
 version = "0.4.14"
-source = "git+https://github.com/spongebob888/shadowquic?rev=4c7cfd39bed35895fc6d866c40be4ce678f608c9#4c7cfd39bed35895fc6d866c40be4ce678f608c9"
+source = "git+https://github.com/acam-infra/shadowquic?rev=eb0c3e6f24f78a070f898ae841e0bcbf081573b0#eb0c3e6f24f78a070f898ae841e0bcbf081573b0"
 dependencies = [
  "proc-macro2",
  "quote",

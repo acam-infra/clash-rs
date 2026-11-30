@@ -855,7 +855,8 @@ mod tests {
             ..Default::default()
         };
 
-        // Case 1: Session-level CMD_ALERT with stream_id == 0 closes app stream.
+        // Case 1: Session-level CMD_ALERT with stream_id == 0 closes app
+        // stream.
         {
             let (client, mut server) = duplex(65536);
             let mut app =
@@ -874,10 +875,7 @@ mod tests {
 
             let mut buf = [0u8; 16];
             let n = app.read(&mut buf).await.unwrap();
-            assert_eq!(
-                n, 0,
-                "session-level CMD_ALERT(sid=0) must close app stream"
-            );
+            assert_eq!(n, 0, "session-level CMD_ALERT(sid=0) must close app stream");
         }
 
         // Case 2: Non-empty CMD_SYNACK error closes app stream.

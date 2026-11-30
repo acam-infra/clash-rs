@@ -215,8 +215,8 @@ min-mtu: 1290
         let err = Handler::try_from(&cfg).unwrap_err();
         assert!(
             err.to_string().contains(
-                "shadowquic min-mtu (1290) must be between 1200 and \
-                 initial-mtu (1200)"
+                "shadowquic min-mtu (1290) must be between 1200 and initial-mtu \
+                 (1200)"
             ),
             "{err}"
         );
