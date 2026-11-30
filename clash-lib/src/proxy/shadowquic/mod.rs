@@ -112,6 +112,10 @@ impl Handler {
                     SocksAddr::Ip(socket_addr) => socket_addr,
                 };
                 let mut cfg = self.opts.clone();
+                // Set resolved IP:port before constructing ShadowQuicClient so
+                // UdpSocketFactory does not re-resolve via unmarked system DNS
+                // on every UDP port hop.
+                cfg.addr = addr.to_string();
                 // ShadowQUIC writes fw_mark verbatim. Keep marking under
                 // Clash's platform policy, after the socket has
                 // been bound and protected.
@@ -120,6 +124,7 @@ impl Handler {
                     .iface
                     .as_ref()
                     .map(|iface| config::Interface::Device(iface.name.clone()));
+                #[allow(unused_mut)]
                 let mut ep =
                     ShadowQuicClient::new(cfg, Arc::new(ResolverManager::new()));
                 #[cfg(socket_mark)]
@@ -129,7 +134,6 @@ impl Handler {
                         mark,
                     });
                 }
-                ep.config.addr = addr.to_string();
                 Ok(ep) as io::Result<ShadowQuicClient>
             })
             .await
@@ -147,6 +151,11 @@ impl Handler {
             return Ok(x.clone());
         }
         let mut conn = self.conn.write().await;
+        if let Some(x) = conn.as_ref()
+            && x.close_reason().is_none()
+        {
+            return Ok(x.clone());
+        }
         let newconn = ep.get_conn().await.map_err(|x| {
             io::Error::other(format!("can't open shadowquic connection due to:{x}"))
         })?;
@@ -226,6 +235,7 @@ impl OutboundHandler for Handler {
             s: PollSender::new(socket.0),
             r: socket.1,
             src_addr: sess.source.into(),
+            _conn: conn,
         });
         chain.append_to_chain(self.name()).await;
         Ok(Box::new(chain))

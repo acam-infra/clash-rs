@@ -10,7 +10,7 @@ use crate::{
     common::errors::new_io_error, proxy::datagram::UdpPacket, session::SocksAddr,
 };
 
-use super::{to_clash_socks_addr, to_sq_socks_addr};
+use super::{SQConn, to_clash_socks_addr, to_sq_socks_addr};
 
 pub struct UdpSessionWrapper {
     pub s: PollSender<(Bytes, SQAddr)>,
@@ -18,6 +18,7 @@ pub struct UdpSessionWrapper {
     pub src_addr: SocksAddr, /* source address of local socket, bound during
                               * associate task
                               * started */
+    pub _conn: SQConn,
 }
 impl Sink<UdpPacket> for UdpSessionWrapper {
     type Error = io::Error;
