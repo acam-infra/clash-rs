@@ -379,7 +379,7 @@ impl RuleType {
                     payload.split('/').map(|s| s.trim().to_string()).collect();
                 if names.is_empty() || names.iter().any(|n| n.is_empty()) {
                     return Err(Error::InvalidConfig(format!(
-                        "IN-NAME payload cannot be empty or contain empty segments: `{payload}`"
+                        "invalid IN-NAME payload: `{payload}`"
                     )));
                 }
                 Ok(RuleKind::InName {
