@@ -528,7 +528,7 @@ impl Session {
             rv.insert("inboundName".to_string(), Box::new(name.clone()) as _);
         }
         if let Some(port) = self.inbound_port {
-            rv.insert("inboundPort".to_string(), Box::new(port) as _);
+            rv.insert("inboundPort".to_string(), Box::new(port.to_string()) as _);
         }
         rv
     }
