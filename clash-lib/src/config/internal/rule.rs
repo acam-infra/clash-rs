@@ -103,7 +103,8 @@ pub enum RuleKind {
         target: String,
     },
     InName {
-        name: String,
+        names: Vec<String>,
+        raw: String,
         target: String,
     },
     InPort {
@@ -374,18 +375,22 @@ impl RuleType {
                 })
             }
             "IN-NAME" => {
-                let name = payload.trim();
-                if name.is_empty() {
-                    return Err(Error::InvalidConfig(
-                        "IN-NAME payload cannot be empty".to_string(),
-                    ));
+                let names: Vec<String> = payload
+                    .split('/')
+                    .map(|s| s.trim().to_string())
+                    .collect();
+                if names.is_empty() || names.iter().any(|n| n.is_empty()) {
+                    return Err(Error::InvalidConfig(format!(
+                        "IN-NAME payload cannot be empty or contain empty                          segments: `{payload}`"
+                    )));
                 }
                 Ok(RuleKind::InName {
-                    name: name.to_string(),
+                    names,
+                    raw: payload.trim().to_string(),
                     target: target.to_string(),
                 })
             }
-            "IN-PORT" => {
+            "IN-PORT" | "IN-PORT-RANGE" => {
                 let ports = parse_ports(payload)?;
                 Ok(RuleKind::InPort {
                     target: target.to_string(),
@@ -669,14 +674,17 @@ mod tests {
     #[test]
     fn test_parse_in_name_and_in_port() {
         let r1 =
-            RuleType::try_from("IN-NAME,mixed-us,US-PROXY".to_string()).unwrap();
+            RuleType::try_from("IN-NAME,mixed-us/mixed-jp,US-PROXY".to_string())
+                .unwrap();
         assert_eq!(r1.target(), "US-PROXY");
         assert!(
-            matches!(r1.kind(), RuleKind::InName { name, .. } if name == "mixed-us")
+            matches!(r1.kind(), RuleKind::InName { names, .. } if names == ["mixed-us", "mixed-jp"])
         );
 
-        let err = RuleType::try_from("IN-NAME, ,US-PROXY".to_string());
-        assert!(err.is_err());
+        assert!(RuleType::try_from("IN-NAME, ,US-PROXY".to_string()).is_err());
+        assert!(
+            RuleType::try_from("IN-NAME,mixed-us/,US-PROXY".to_string()).is_err()
+        );
 
         let r2 = RuleType::try_from("IN-PORT,7890/17890-17895,JP-PROXY".to_string())
             .unwrap();

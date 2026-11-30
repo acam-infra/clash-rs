@@ -433,8 +433,8 @@ pub fn map_rule_type(
         RuleKind::InUser { user, target } => {
             Box::new(rules::in_user::InUser { user, target })
         }
-        RuleKind::InName { name, target } => {
-            Box::new(rules::in_name::InName { name, target })
+        RuleKind::InName { names, raw, target } => {
+            Box::new(rules::in_name::InName { names, raw, target })
         }
         RuleKind::InPort {
             target,
