@@ -113,6 +113,7 @@ impl Dispatcher {
         &self,
         mut sess: Session,
     ) -> std::io::Result<super::BoxedInstrumentedStream> {
+        self.apply_inbound_meta(&mut sess);
         let (_, handler, _) = select_outbound(
             &mut sess,
             self.get_mode().await,

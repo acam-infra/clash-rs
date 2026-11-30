@@ -53,6 +53,9 @@ impl TunRunner {
         resolver: ThreadSafeDNSResolver,
         cancellation_token: Option<CancellationToken>,
     ) -> Result<TunRunner, Error> {
+        let dispatcher = Arc::new(
+            dispatcher.with_inbound_meta(Some("DEFAULT-TUN".to_string()), None),
+        );
         Ok(Self {
             cfg,
             default_interface,
