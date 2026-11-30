@@ -499,6 +499,8 @@ pub struct OutboundShadowQuic {
     /// initial mtu as fixed mtu. This is useful for network with stable MTU
     /// and high packet loss.
     pub mtu_discovery: Option<bool>,
+    /// Enable QUIC path MTU blackhole detection, default false.
+    pub blackhole_detection: Option<bool>,
     /// UDP source port hopping configuration for shadowquic >= 0.4.14.
     pub port_hopping: Option<OutboundShadowQuicPortHopping>,
 }

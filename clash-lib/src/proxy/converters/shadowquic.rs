@@ -77,7 +77,9 @@ impl TryFrom<&OutboundShadowQuic> for Handler {
                     .keep_alive_interval
                     .map(|v| (v as u64).into())
                     .unwrap_or_else(default_keep_alive_interval),
-                blackhole_detection: default_blackhole_detection(),
+                blackhole_detection: s
+                    .blackhole_detection
+                    .unwrap_or_else(default_blackhole_detection),
 
                 protect_path: None,
                 socket_opt: Default::default(),
