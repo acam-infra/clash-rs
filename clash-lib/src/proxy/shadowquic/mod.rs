@@ -6,13 +6,14 @@ use std::{
 use async_trait::async_trait;
 
 use compat::UdpSessionWrapper;
+#[cfg(socket_mark)]
+use shadowquic::utils::socket_opt::SocketFactory;
 use shadowquic::{
     config,
     dns::ResolverManager,
     msgs::socks5::SocksAddr as SQAddr,
     quic::QuicClient,
     shadowquic::{EndClient, outbound::ShadowQuicClient},
-    utils::socket_opt::SocketFactory,
 };
 use tokio::sync::{Mutex, OnceCell, RwLock};
 use tokio_util::sync::PollSender;
